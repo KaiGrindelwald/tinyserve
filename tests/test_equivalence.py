@@ -6,7 +6,7 @@ Marked slow (downloads ~1GB of weights on first run). Works on CPU.
 """
 import pytest
 import torch
-from transformers import AutoModelForCausalLM, AutoTokenizer
+from transformers import AutoModelForCausalLM, AutoTokenizer, GenerationConfig
 
 from tinyserve.config import EngineConfig
 from tinyserve.engine import Engine
@@ -27,6 +27,13 @@ MAX_TOKENS = 24
 def hf():
     tok = AutoTokenizer.from_pretrained(MODEL)
     model = AutoModelForCausalLM.from_pretrained(MODEL, torch_dtype=torch.float32).eval()
+    # Qwen2.5-Instruct ships generation defaults (repetition_penalty=1.1, sampling
+    # params) that HF applies even with do_sample=False, so the reference would
+    # not be pure greedy. Replace them with a clean config: argmax only.
+    model.generation_config = GenerationConfig(
+        eos_token_id=model.generation_config.eos_token_id,
+        pad_token_id=tok.eos_token_id,
+    )
     return tok, model
 
 

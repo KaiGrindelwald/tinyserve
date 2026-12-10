@@ -1,0 +1,27 @@
+[project]
+name = "tinyserve"
+version = "0.1.0"
+description = "A small LLM inference engine: paged KV-cache, continuous batching, streaming API"
+requires-python = ">=3.10"
+dependencies = [
+    "torch>=2.2",
+    "transformers>=4.44",
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "numpy",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "httpx"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not slow'"
+markers = ["slow: downloads model weights; run on a machine with disk/bandwidth"]

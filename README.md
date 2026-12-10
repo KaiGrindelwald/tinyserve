@@ -83,10 +83,22 @@ admission they would otherwise sit at the head of the queue forever.
 
 ## Benchmarks
 
-`bench/load_gen.py` replays a Poisson arrival trace (default 64 requests at
-4 req/s, 128 output tokens) against tinyserve, and `--baseline` runs the same
-prompts through sequential HF `generate`. It reports output-token throughput,
-TTFT p50/p99 and inter-token latency. Run both on the same GPU:
+Tesla T4 (Google Colab), Qwen2.5-1.5B-Instruct in fp16, 64 requests with
+Poisson arrivals at 4 req/s, up to 128 output tokens each.
+
+| system | output tok/s | TTFT p50 | TTFT p99 | ITL p50 | ITL p99 | wall time |
+|---|---|---|---|---|---|---|
+| HF `generate`, one request at a time | 30.7 | n/a | n/a | n/a | n/a | 216.9 s |
+| tinyserve | 276.2 | 38 ms | 2.78 s | 65.9 ms | 195.5 ms | 25.6 s |
+
+Continuous batching gives 9.0x the output throughput of sequential `generate`
+on the same GPU and model. This is a lower bound on tinyserve's capacity: the
+last request only arrives after about 16 s, so the run is partly bounded by the
+arrival rate. The baseline ignores arrival times and runs requests back to back
+(p50 request latency 3.94 s), so only throughput is directly comparable. vLLM
+would be the ceiling; it is not benchmarked here.
+
+Reproduce (GPU):
 
 ```bash
 python bench/load_gen.py --n 64 --rate 4 --max-tokens 128 --model Qwen/Qwen2.5-1.5B-Instruct

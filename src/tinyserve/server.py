@@ -23,6 +23,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from tinyserve.config import EngineConfig
+from tinyserve.detok import IncrementalDecoder
 from tinyserve.engine import Engine
 from tinyserve.sampler import SamplingParams
 from tinyserve.scheduler import Request, State
@@ -39,7 +40,9 @@ def _drain_control_queues() -> None:
     while inbox:
         engine.submit(inbox.popleft())  # already validated by the handler
     while aborts:
-        engine.abort(aborts.popleft())
+        rid = aborts.popleft()
+        engine.abort(rid)
+        engine.requests.pop(rid, None)  # forget it: a long-running server must not keep every request
 
 
 async def engine_loop() -> None:
@@ -105,19 +108,26 @@ def create_app(cfg: EngineConfig | None = None) -> FastAPI:
 
         async def stream():
             finished = False
+            detok = IncrementalDecoder(engine.tokenizer)
             try:
                 while True:
                     tok = await q.get()
                     if tok is None:
                         finished = True
                         reason = engine.requests[req.req_id].finish_reason
+                        tail = detok.flush()
+                        if tail:
+                            yield f"data: {json.dumps({'token': tail})}\n\n"
                         yield f"data: {json.dumps({'done': True, 'finish_reason': reason})}\n\n"
                         return
-                    text = engine.tokenizer.decode([tok], skip_special_tokens=True)
-                    yield f"data: {json.dumps({'token': text})}\n\n"
+                    # one event per generated token; text may be "" while a multi-byte
+                    # character is still incomplete (see detok.py)
+                    yield f"data: {json.dumps({'token': detok.push(tok)})}\n\n"
             finally:
                 queues.pop(req.req_id, None)
-                if not finished:  # client disconnected mid-stream: free its KV blocks
+                if finished:
+                    engine.requests.pop(req.req_id, None)
+                else:  # client disconnected mid-stream: free its KV blocks
                     aborts.append(req.req_id)
                     _wakeup.set()
 

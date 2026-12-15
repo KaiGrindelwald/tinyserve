@@ -79,3 +79,12 @@ def test_concurrent_streams_and_blocks_freed(client):
 def test_validation_errors(client):
     assert client.post("/generate", json={"prompt": "x", "max_tokens": 0}).status_code == 422
     assert client.post("/generate", json={"prompt": "x", "top_p": 0}).status_code == 422
+
+
+def test_finished_requests_are_forgotten(client):
+    """Regression: engine.requests grew forever in a long-running server."""
+    import tinyserve.server as srv
+    for i in range(3):
+        with client.stream("POST", "/generate", json={"prompt": f"p{i}", "max_tokens": 4}) as r:
+            assert _events(r)[-1]["done"]
+    assert srv.engine.requests == {}

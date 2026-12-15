@@ -33,6 +33,7 @@ class PagedKVCache:
 
         self._free: list[int] = list(range(num_blocks))
         self._tables: dict[int, list[int]] = {}   # seq_id -> block ids
+        self._table_t: dict[int, torch.Tensor] = {}  # same, as a tensor on the cache device
         self._lengths: dict[int, int] = {}        # seq_id -> tokens stored
 
     # ---- allocation ----------------------------------------------------
@@ -52,10 +53,12 @@ class PagedKVCache:
         if need > len(self._free):
             raise RuntimeError(f"KV cache OOM: need {need} blocks, have {len(self._free)}")
         self._tables[seq_id] = [self._free.pop() for _ in range(need)]
+        self._table_t[seq_id] = torch.tensor(self._tables[seq_id], dtype=torch.long, device=self.k.device)
         self._lengths[seq_id] = 0
 
     def free(self, seq_id: int) -> None:
         self._free.extend(self._tables.pop(seq_id))
+        self._table_t.pop(seq_id)
         self._lengths.pop(seq_id)
 
     def seq_len(self, seq_id: int) -> int:
@@ -64,12 +67,11 @@ class PagedKVCache:
     # ---- read/write ----------------------------------------------------
 
     def _slot_indices(self, seq_id: int, start: int, count: int) -> torch.Tensor:
-        table = self._tables[seq_id]
+        # Vectorised: this runs for every sequence on every decode step, so a Python
+        # loop over positions would cost O(sequence length) interpreter work per step.
         bs = self.block_size
-        slots = []
-        for p in range(start, start + count):
-            slots.append(table[p // bs] * bs + p % bs)
-        return torch.tensor(slots, dtype=torch.long, device=self.k.device)
+        p = torch.arange(start, start + count, device=self.k.device)
+        return self._table_t[seq_id][p // bs] * bs + p % bs
 
     def append(self, seq_id: int, k_new: torch.Tensor, v_new: torch.Tensor) -> None:
         """Write new tokens' K/V. k_new/v_new: [num_layers, T, kv_heads, head_dim]."""

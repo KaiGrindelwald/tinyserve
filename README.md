@@ -15,9 +15,11 @@ blocks the queue, and short requests pay for it. Production engines fix this wit
 two ideas, both implemented here:
 
 1. **Paged KV-cache** (`kv_cache.py`) — KV memory is a pool of fixed-size blocks.
-   A sequence owns a *block table*, not a contiguous max-length buffer, so memory
-   is allocated as generation proceeds and freed exactly on completion. No
-   fragmentation, no worst-case preallocation.
+   A sequence owns a *block table*, not a contiguous buffer, so its blocks can be
+   anywhere in the pool and are returned exactly on completion: no external
+   fragmentation and no per-request contiguous allocation. Admission reserves
+   blocks for `prompt + max_tokens` up front (see the scope notes below); vLLM
+   instead allocates block by block and preempts when the pool runs out.
 2. **Continuous batching** (`scheduler.py`, `engine.py`) — scheduling happens per
    *iteration*, not per request. New requests join the decode batch at the next
    step; finished ones leave immediately and their blocks are recycled.
